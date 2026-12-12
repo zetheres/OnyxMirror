@@ -14,14 +14,16 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 
 import customtkinter as ctk
 
 APP_NAME = "OnyxMirror"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 RELEASES_URL = "https://github.com/zetheres/OnyxMirror/releases/latest"
+DOWNLOAD_URL = "https://github.com/zetheres/OnyxMirror/releases/download"
 LATEST_API = "https://api.github.com/repos/zetheres/OnyxMirror/releases/latest"
 DEV_NAME = "Zetheres Maverick"
 TELEGRAM = "https://t.me/Zetheres"
@@ -281,25 +283,38 @@ class App(ctk.CTk):
             parts = [int(x) for x in text.strip().lstrip("vV").split(".")]
             return tuple(parts + [0] * (3 - len(parts)))
 
+        def fetch(url):
+            req = urllib.request.Request(url, headers={"User-Agent": APP_NAME})
+            return urllib.request.urlopen(req, timeout=15)
+
         def work():
             try:
-                req = urllib.request.Request(LATEST_API, headers={"User-Agent": APP_NAME})
-                with urllib.request.urlopen(req, timeout=8) as r:
-                    data = json.load(r)
-                if ver(data["tag_name"]) > ver(APP_VERSION):
-                    files = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
-                    exe = next((n for n in files if n.endswith(".exe")), None)
-                    # exe ar sha256 dutoi upload hole tobei update dekhabe
-                    if exe and exe + ".sha256" in files:
-                        result.put({"tag": data["tag_name"], "name": exe,
-                                    "url": files[exe], "sha": files[exe + ".sha256"],
-                                    "notes": data.get("body") or ""})
-                        return
-                    result.put("building")
+                # API use korle IP proti limit thake, tai release page-er redirect theke tag nei
+                with fetch(RELEASES_URL) as r:
+                    final = r.geturl()
+                tag = final.rsplit("/", 1)[-1]
+                if "/releases/tag/" not in final or ver(tag) <= ver(APP_VERSION):
+                    result.put("latest")
                     return
-                result.put("latest")
-            except Exception:
-                result.put("error")  # no internet ba GitHub-e pouchano jay ni
+                name = f"{APP_NAME}_Setup_{tag.lstrip('vV')}.exe"
+                base = f"{DOWNLOAD_URL}/{tag}/{name}"
+                try:
+                    fetch(base + ".sha256").close()
+                except urllib.error.HTTPError as e:
+                    if e.code != 404:
+                        raise
+                    result.put("building")  # workflow ekhono exe upload koreni
+                    return
+                notes = ""
+                try:  # release note na pele-o update cholbe
+                    with fetch(LATEST_API) as r:
+                        notes = json.load(r).get("body") or ""
+                except Exception:
+                    pass
+                result.put({"tag": tag, "name": name, "url": base,
+                            "sha": base + ".sha256", "notes": notes})
+            except Exception as e:
+                result.put(f"error: {getattr(e, 'reason', e)}")
 
         def poll():
             try:
@@ -322,7 +337,7 @@ class App(ctk.CTk):
                 self.check_status.configure(text="A new version is being prepared. Try again soon.",
                                             text_color=WARN)
             elif manual:
-                self.check_status.configure(text="Could not check. Please check your internet.",
+                self.check_status.configure(text=f"Could not check.\n{info}",
                                             text_color=RED)
             if manual:
                 self.check_btn.configure(state="normal", text="Check for updates")
