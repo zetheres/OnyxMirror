@@ -5,19 +5,24 @@ Developer: Zetheres Maverick
   Website : https://zetheres.pages.dev/
 Chalate:  python OnyxMirror.py
 """
+import hashlib
 import json
 import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.request
 import webbrowser
 
 import customtkinter as ctk
 
 APP_NAME = "OnyxMirror"
-APP_VERSION = "1.0"
+APP_VERSION = "1.0.2"
+RELEASES_URL = "https://github.com/zetheres/OnyxMirror/releases/latest"
+LATEST_API = "https://api.github.com/repos/zetheres/OnyxMirror/releases/latest"
 DEV_NAME = "Zetheres Maverick"
 TELEGRAM = "https://t.me/Zetheres"
 WEBSITE = "https://zetheres.pages.dev/"
@@ -175,6 +180,8 @@ class App(ctk.CTk):
         self.wrap_labels = []
         self._wrap_job = None
 
+        self.up_btn = None
+        self.up_win = None
         self._build()
         self.apply_lang()
 
@@ -184,6 +191,7 @@ class App(ctk.CTk):
         self.after(300, self._refresh)
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.bind("<Configure>", self._on_resize)
+        self.after(2000, self._check_update)
 
     # ---------------- helpers ----------------
     def _cfg(self, w, **kw):
@@ -246,6 +254,194 @@ class App(ctk.CTk):
         return ctk.CTkFont(size=size, weight="bold" if bold else "normal")
 
     # ---------------- UI ----------------
+    # ---------- update ----------
+    def _build_update(self, tab):
+        card = self._card(tab)
+        card.pack(fill="x", padx=6, pady=8)
+        ctk.CTkLabel(card, text="Software update", font=self._font(20, True),
+                     text_color=TEXT).pack(pady=(24, 4))
+        ctk.CTkLabel(card, text=f"Installed version: v{APP_VERSION}", font=self._font(13),
+                     text_color=MUTED).pack()
+        self.check_status = ctk.CTkLabel(card, text="Click the button to check for a new version.",
+                                         font=self._font(13), text_color=MUTED, wraplength=420)
+        self.check_status.pack(padx=16, pady=16)
+        self.check_btn = ctk.CTkButton(card, text="Check for updates", width=200, height=40,
+                                       corner_radius=10, fg_color=ACCENT, hover_color=ACCENT_H,
+                                       font=self._font(14, True),
+                                       command=lambda: self._check_update(manual=True))
+        self.check_btn.pack(pady=(0, 24))
+
+    def _check_update(self, manual=False):
+        if manual:
+            self.check_btn.configure(state="disabled", text="Checking...")
+            self.check_status.configure(text="Contacting GitHub...", text_color=MUTED)
+        result = queue.Queue()
+
+        def ver(text):
+            parts = [int(x) for x in text.strip().lstrip("vV").split(".")]
+            return tuple(parts + [0] * (3 - len(parts)))
+
+        def work():
+            try:
+                req = urllib.request.Request(LATEST_API, headers={"User-Agent": APP_NAME})
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    data = json.load(r)
+                if ver(data["tag_name"]) > ver(APP_VERSION):
+                    files = {a["name"]: a["browser_download_url"] for a in data.get("assets", [])}
+                    exe = next((n for n in files if n.endswith(".exe")), None)
+                    # exe ar sha256 dutoi upload hole tobei update dekhabe
+                    if exe and exe + ".sha256" in files:
+                        result.put({"tag": data["tag_name"], "name": exe,
+                                    "url": files[exe], "sha": files[exe + ".sha256"],
+                                    "notes": data.get("body") or ""})
+                        return
+                    result.put("building")
+                    return
+                result.put("latest")
+            except Exception:
+                result.put("error")  # no internet ba GitHub-e pouchano jay ni
+
+        def poll():
+            try:
+                info = result.get_nowait()
+            except queue.Empty:
+                self.after(500, poll)
+                return
+            new = isinstance(info, dict)
+            if new:
+                self.check_status.configure(text=f"New version {info['tag']} is available.",
+                                            text_color=ACCENT)
+                if self.up_btn is None:
+                    self._show_banner(info)
+                if str(self.up_btn.cget("state")) != "disabled":
+                    self._show_popup(info)
+            elif info == "latest":
+                self.check_status.configure(text="You are using the latest version.",
+                                            text_color=GREEN)
+            elif info == "building":
+                self.check_status.configure(text="A new version is being prepared. Try again soon.",
+                                            text_color=WARN)
+            elif manual:
+                self.check_status.configure(text="Could not check. Please check your internet.",
+                                            text_color=RED)
+            if manual:
+                self.check_btn.configure(state="normal", text="Check for updates")
+
+        threading.Thread(target=work, daemon=True).start()
+        poll()
+
+    def _show_banner(self, info):
+        """Update na howa porjonto ei notice app-e thakbe."""
+        box = self._card(self, CARD2)
+        box.configure(border_width=1, border_color=ACCENT)
+        box.pack(fill="x", padx=20, pady=(2, 6), before=self.tabs)
+        box.grid_columnconfigure(0, weight=1)
+        self.up_text = ctk.CTkLabel(box, text=f"New version {info['tag']} is available",
+                                    font=self._font(13, True), text_color=TEXT, anchor="w")
+        self.up_text.grid(row=0, column=0, sticky="w", padx=14, pady=10)
+        self.up_btn = ctk.CTkButton(box, text="Update now", width=110, fg_color=ACCENT,
+                                    hover_color=ACCENT_H, font=self._font(13, True),
+                                    command=lambda: self._start_update(info))
+        self.up_btn.grid(row=0, column=1, padx=12, pady=10)
+        self.up_bar = ctk.CTkProgressBar(box, progress_color=ACCENT)
+        self.up_bar.set(0)
+
+    def _show_popup(self, info):
+        if self.up_win is not None and self.up_win.winfo_exists():
+            self.up_win.focus()
+            return
+        win = self.up_win = ctk.CTkToplevel(self, fg_color=BG)
+        win.title("Update available")
+        win.geometry(f"420x360+{self.winfo_rootx() + 110}+{self.winfo_rooty() + 160}")
+        win.resizable(False, False)
+        win.transient(self)
+        ctk.CTkLabel(win, text="Update available", font=self._font(22, True),
+                     text_color=TEXT).pack(pady=(20, 2))
+        ctk.CTkLabel(win, text=f"v{APP_VERSION}  \u2192  {info['tag']}",
+                     font=self._font(13), text_color=ACCENT).pack()
+        notes = ctk.CTkTextbox(win, height=170, fg_color=CARD, text_color=MUTED,
+                               corner_radius=12, wrap="word", font=self._font(12))
+        notes.pack(fill="x", padx=20, pady=12)
+        # release note-er markdown chinho popup-e dekhabo na
+        text = info["notes"].replace("**", "").replace("`", "").replace("\r", "")
+        text = "\n".join(line.lstrip("# ") for line in text.split("\n")).strip()
+        notes.insert("1.0", text or "Bug fixes and improvements.")
+        notes.configure(state="disabled")
+
+        def update():
+            win.destroy()
+            self._start_update(info)
+
+        row = ctk.CTkFrame(win, fg_color="transparent")
+        row.pack(fill="x", padx=20)
+        ctk.CTkButton(row, text="Later", fg_color=BTN, hover_color=BTN_H,
+                      command=win.destroy).pack(side="left", expand=True, fill="x", padx=(0, 6))
+        ctk.CTkButton(row, text="Update now", fg_color=ACCENT, hover_color=ACCENT_H,
+                      font=self._font(13, True),
+                      command=update).pack(side="left", expand=True, fill="x", padx=(6, 0))
+        win.after(200, lambda: win.winfo_exists() and win.grab_set())
+
+    def _start_update(self, info):
+        if not FROZEN:  # source (python) theke chalale install kora jabe na
+            webbrowser.open(RELEASES_URL)
+            return
+        if str(self.up_btn.cget("state")) == "disabled":
+            return
+        self.up_btn.configure(state="disabled", text="Please wait")
+        self.up_bar.grid(row=1, column=0, columnspan=2, sticky="ew", padx=14, pady=(0, 10))
+        st = {"progress": 0.0, "path": None, "error": None}
+
+        def work():
+            try:
+                headers = {"User-Agent": APP_NAME}
+                req = urllib.request.Request(info["sha"], headers=headers)
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    expected = r.read().decode("utf-8-sig").split()[0].lower()
+                path = os.path.join(tempfile.mkdtemp(prefix="onyx_"), info["name"])
+                digest, done = hashlib.sha256(), 0
+                req = urllib.request.Request(info["url"], headers=headers)
+                with urllib.request.urlopen(req, timeout=30) as r, open(path, "wb") as f:
+                    total = int(r.headers.get("Content-Length") or 0)
+                    while True:
+                        chunk = r.read(262144)
+                        if not chunk:
+                            break
+                        f.write(chunk)
+                        digest.update(chunk)
+                        done += len(chunk)
+                        if total:
+                            st["progress"] = done / total
+                if digest.hexdigest() != expected:
+                    raise ValueError("checksum mismatch")
+                st["path"] = path
+            except Exception as e:
+                st["error"] = str(e)
+
+        def poll():
+            if st["error"]:
+                self.up_bar.grid_remove()
+                self.up_text.configure(text="Download failed. Check your internet.")
+                self.up_btn.configure(state="normal", text="Try again")
+                return
+            if st["path"]:
+                self.up_text.configure(text="Installing... app will restart")
+                self.after(800, self._install_update, st["path"])
+                return
+            self.up_bar.set(st["progress"])
+            self.up_text.configure(text=f"Downloading... {int(st['progress'] * 100)}%")
+            self.after(150, poll)
+
+        threading.Thread(target=work, daemon=True).start()
+        poll()
+
+    def _install_update(self, path):
+        # cmd-er maddhome ektu deri kore chalai, jate app age bondho hoy
+        subprocess.Popen(
+            f'cmd /c ping -n 3 127.0.0.1 >nul & start "" "{path}" '
+            '/SILENT /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1',
+            creationflags=NOWIN)
+        self._close()
+
     def _build(self):
         # header
         head = ctk.CTkFrame(self, fg_color="transparent")
@@ -279,10 +475,11 @@ class App(ctk.CTk):
             segmented_button_unselected_color=CARD,
             segmented_button_unselected_hover_color=BTN_H, text_color=TEXT)
         self.tabs.pack(fill="both", expand=True, padx=14, pady=(0, 4))
-        for name in ("Dashboard", "How to connect", "Log", "About"):
+        for name in ("Dashboard", "How to connect", "Check update", "Log", "About"):
             self.tabs.add(name)
         self._build_dashboard(self.tabs.tab("Dashboard"))
         self._build_guide(self.tabs.tab("How to connect"))
+        self._build_update(self.tabs.tab("Check update"))
         self._build_log(self.tabs.tab("Log"))
         self._build_about(self.tabs.tab("About"))
 
