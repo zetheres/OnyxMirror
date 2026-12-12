@@ -1,0 +1,16 @@
+OnyxMirror - third party components
+===================================
+OnyxMirror is developed by Zetheres Maverick  (https://t.me/Zetheres | https://zetheres.pages.dev/)
+
+It bundles / uses the following open source software:
+
+- scrcpy-server (Genymobile)            Apache License 2.0   https://github.com/Genymobile/scrcpy
+  (full licence text: scrcpy-LICENSE.txt, installed next to the program)
+- adb (Android SDK Platform-Tools)      Apache License 2.0   https://developer.android.com/tools
+- Python                                PSF License
+- PyAV / FFmpeg                         BSD / LGPL           https://github.com/PyAV-Org/PyAV
+- pygame                                LGPL                 https://www.pygame.org
+- NumPy                                 BSD
+- sounddevice / PortAudio               MIT
+- CustomTkinter                         MIT
+- Pillow                                HPND

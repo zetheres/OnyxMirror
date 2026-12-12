@@ -1,0 +1,6 @@
+customtkinter
+av
+pygame
+sounddevice
+numpy
+pillow

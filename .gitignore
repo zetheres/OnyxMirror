@@ -1,0 +1,20 @@
+# build output
+build/
+dist/
+dist_viewer/
+Output/
+*.spec
+__pycache__/
+*.pyc
+
+# downloaded by scripts/get_tools.ps1 (not stored in git)
+adb.exe
+AdbWinApi.dll
+AdbWinUsbApi.dll
+scrcpy-server
+LICENSE.txt
+
+# user data
+screenshots/
+recordings/
+_unused/
